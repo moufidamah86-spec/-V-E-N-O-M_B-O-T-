@@ -5,7 +5,7 @@ import http from 'http'
 process.on('unhandledRejection', e => console.log('خطأ:', e?.message))
 process.on('uncaughtException', e => console.log('خطأ:', e?.message))
 
-const PHONE = process.env.PHONE
+const PHONE = (process.env.PHONE || '').replace(/\D/g, '')
 const DB = './data.json'
 let db = fs.existsSync(DB) ? JSON.parse(fs.readFileSync(DB)) : { msgs: {}, titles: {} }
 const save = () => fs.writeFileSync(DB, JSON.stringify(db))
