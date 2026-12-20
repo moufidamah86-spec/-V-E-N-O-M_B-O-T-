@@ -2,6 +2,9 @@ import makeWASocket, { useMultiFileAuthState, DisconnectReason } from '@whiskeys
 import fs from 'fs'
 import http from 'http'
 
+process.on('unhandledRejection', e => console.log('خطأ:', e?.message))
+process.on('uncaughtException', e => console.log('خطأ:', e?.message))
+
 const PHONE = process.env.PHONE
 const DB = './data.json'
 let db = fs.existsSync(DB) ? JSON.parse(fs.readFileSync(DB)) : { msgs: {}, titles: {} }
@@ -12,14 +15,23 @@ http.createServer((q, r) => r.end('ok')).listen(process.env.PORT || 3000)
 async function start() {
   const { state, saveCreds } = await useMultiFileAuthState('session')
   const sock = makeWASocket({ auth: state })
+  let asked = false
 
-  if (!sock.authState.creds.registered && PHONE) {
-    setTimeout(async () => console.log('كود الربط:', await sock.requestPairingCode(PHONE)), 3000)
-  }
   sock.ev.on('creds.update', saveCreds)
-  sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
+  sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
+    if (qr && !asked && !sock.authState.creds.registered && PHONE) {
+      asked = true
+      try {
+        console.log('كود الربط:', await sock.requestPairingCode(PHONE))
+      } catch (e) {
+        console.log('فشل طلب الكود:', e.message)
+      }
+    }
+    if (connection === 'open') console.log('البوت متصل ✅')
     if (connection === 'close' &&
-        lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut) start()
+        lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut) {
+      setTimeout(start, 5000)
+    }
   })
 
   sock.ev.on('messages.upsert', async ({ messages }) => {
