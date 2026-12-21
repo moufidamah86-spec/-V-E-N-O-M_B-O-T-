@@ -507,4 +507,10 @@ add('تغيير_بروفايل تغيير_بروفيل', 'admin', async x => {
 
 // --- للمطور ---
 add('وضع', 'owner', x => {
-  const map = { 'الكل': 'all', 'الجميع': 'all', 'الادمن': 'admins', 'المطور': 'owner', 
+    const map = { 'الكل': 'all', 'الجميع': 'all', 'الادمن': 'admins', 'المطور': 'owner', 'انا': 'owner' }
+  const mode = map[norm(x.arg)]
+  if (!mode) return x.reply(`اكتب: ${P}وضع الكل | الادمن | المطور`)
+  db.modes[x.ownerPhone] = mode
+  save()
+  x.reply(`✅ تم تغيير الوضع إلى: ${x.arg}`)
+})
