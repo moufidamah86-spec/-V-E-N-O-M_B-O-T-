@@ -10,12 +10,12 @@ process.on('uncaughtException', e => console.log('خطأ:', e?.message || e))
 
 // ================= الإعدادات =================
 const PHONE = (process.env.PHONE || '').replace(/\D/g, '')
-const MAX_SUBS = Number(process.env.MAX_SUBS || 2) // أقصى عدد بوتات مركّبة
+const MAX_SUBS = Number(process.env.MAX_SUBS || 2)
 console.log('BOOT_OK', { phone: PHONE ? 'SET' : 'EMPTY' })
 
 const BOT_NAME = '⚡ V E N O M  B O T ⚡'
-const P = '🕷' // البادئة (العنكبوت)
-const IMG = './venom.jpg' // صورة فينوم: ارفعها على GitHub بهذا الاسم
+const P = '🕷'
+const IMG = './venom.jpg'
 const DB = path.join(os.tmpdir(), 'venom_data.json')
 const UA = { 'User-Agent': 'VenomBot/2.0 (WhatsApp group bot)' }
 const started = Date.now()
@@ -30,7 +30,7 @@ db.daily ||= {}
 db.groups ||= {}
 db.warns ||= {}
 db.gender ||= {}
-db.modes ||= {} // all | admins | owner (لكل بوت)
+db.modes ||= {}
 db.subs ||= {}
 const modeOf = ownerPhone => db.modes[ownerPhone] || 'all'
 let saveTimer
@@ -47,7 +47,6 @@ const norm = s => String(s || '')
   .replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
   .replace(/[\u064B-\u0652\u0640]/g, '').trim()
 const head = t => `${BOT_NAME}\n\n${t}`
-const tsOf = t => typeof t === 'number' ? t : (t?.toNumber ? t.toNumber() : Number(t) || 0)
 const unwrap = c => {
   for (let i = 0; i < 3 && c; i++) {
     c = c.ephemeralMessage?.message || c.viewOnceMessage?.message || c.viewOnceMessageV2?.message ||
@@ -57,8 +56,8 @@ const unwrap = c => {
 }
 const pick = a => a[Math.floor(Math.random() * a.length)]
 const quotedMsg = x => ({
-  key: { remoteJid: x.jid, id: x.ctx.stanzaId, participant: x.ctx.participant },
-  message: x.ctx.quotedMessage
+  key: { remoteJid: x.jid, id: x.ctx?.stanzaId, participant: x.ctx?.participant },
+  message: x.ctx?.quotedMessage
 })
 
 // ================= القوائم =================
@@ -266,7 +265,7 @@ async function startSubBot(phone, notifyJid = null, parentSock = null) {
   subSock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify') return
     for (const msg of messages) {
-      if (typeof handle === 'function') await handle(subSock, msg, sess)
+      await handle(subSock, msg, sess)
     }
   })
 
@@ -307,7 +306,6 @@ const add = (names, level, fn) => {
 }
 const needGroup = x => { if (!x.isGroup) { x.reply('هذا الأمر للقروبات فقط'); return true } return false }
 
-// --- القوائم ---
 add('اوامر', 'all', x => sendMenu(x, MENU_MAIN))
 add('حماية', 'all', x => sendMenu(x, protectMenu(db.groups[x.jid] || {})))
 add('اعضاء', 'all', x => sendMenu(x, MENU_MEMBERS))
@@ -317,7 +315,6 @@ add('العاب', 'all', x => sendMenu(x, MENU_GAMES))
 add('المطور', 'all', x => x.reply(
   `👨‍💻 المطور\n\n📞 الرقم: +${PHONE}\n🔗 wa.me/${PHONE}\n\nلأي استفسار تواصل معه.`))
 
-// --- الأعضاء ---
 add('رسائلي', 'all', x => {
   if (needGroup(x)) return
   const mine = db.msgs[x.jid]?.[x.sender] || 0
@@ -354,7 +351,8 @@ add('صورة', 'all', async x => {
   await x.sock.sendMessage(x.jid, { image: r.buf, caption: head(`🖼️ ${r.title}`) }, { quoted: x.m })
 })
 add('وقت مؤقت موقت', 'all', x => {
-  const tz = ZONES[norm(x.arg)]
+  const raw = norm(x.arg).replace(/^_/, '')
+  const tz = ZONES[raw]
   if (!tz) return x.reply(`🚫 ما عرفت الدولة. جرّب: ${P}مؤقت_الجزائر`)
   const d = new Date()
   const time = d.toLocaleTimeString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false })
@@ -411,7 +409,6 @@ add('الغاء_تنصيب الغاءتنصيب', 'all', x => {
   x.reply(`🔌 تم فصل وحذف تنصيب الرقم ${targetPhone}.`)
 })
 
-// --- الألقاب ---
 add('لقبي', 'all', x => {
   if (needGroup(x)) return
   const t = db.titles[x.jid]?.[x.sender]
@@ -437,7 +434,6 @@ add('حجز_لقب', 'all', x => {
   x.reply(`✅ تم حجز اللقب: ${x.arg}`)
 })
 
-// --- الألعاب ---
 add('انا_ولد', 'all', x => { db.gender[x.sender] = 'm'; save(); x.reply('✅ تم تسجيلك: ولد 👦') })
 add('انا_بنت', 'all', x => { db.gender[x.sender] = 'f'; save(); x.reply('✅ تم تسجيلك: بنت 👧') })
 add('زواج', 'all', x => {
@@ -455,7 +451,6 @@ add('زواج', 'all', x => {
   x.reply(`💍 مراسم الزواج\n\n🤵 العريس: ${tag(groom)}\n👰 العروس: ${tag(bride)}\n💰 المهر: ${mahr}\n\n🎉 ألف مبروك!\n\n⚠️ هذا أمر للمزاح واللعب فقط 🫂`, [groom, bride])
 })
 
-// --- الحماية (أدمن) ---
 const toggle = (x, key, label) => {
   if (needGroup(x)) return
   const g = (db.groups[x.jid] ||= {})
@@ -479,7 +474,6 @@ add('تصفير_الانذارات', 'admin', x => {
   x.reply(`♻️ تم تصفير إنذارات ${tag(x.target)}`, [x.target])
 })
 
-// --- أوامر الأدمن ---
 add('طرد', 'admin', async x => {
   if (needGroup(x)) return
   if (!x.target) return x.reply('منشن الشخص أو رد على رسالته')
@@ -505,60 +499,16 @@ add('تغيير_بروفايل تغيير_بروفيل', 'admin', async x => {
   }
 })
 
-// --- للمطور ---
 add('وضع', 'owner', x => {
-    const map = { 'الكل': 'all', 'الجميع': 'all', 'الادمن': 'admins', 'المطور': 'owner', 'انا': 'owner' }
+  const map = { 'الكل': 'all', 'الجميع': 'all', 'الادمن': 'admins', 'المطور': 'owner', 'انا': 'owner' }
   const mode = map[norm(x.arg)]
   if (!mode) return x.reply(`اكتب: ${P}وضع الكل | الادمن | المطور`)
   db.modes[x.ownerPhone] = mode
   save()
   x.reply(`✅ تم تغيير الوضع إلى: ${x.arg}`)
 })
-const PORT = Number(process.env.PORT || 3000)
 
-http.createServer((req, res) => {
-  res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
-  res.end('VENOM BOT ALIVE')
-}).listen(PORT, '0.0.0.0', () => {
-  console.log('HTTP_READY', { port: PORT, cmds: Object.keys(cmds).length })
-})
-
-async function startMain() {
-  console.log('MAIN_START')
-  const authDir = path.join(os.tmpdir(), 'venom_main_auth')
-  fs.mkdirSync(authDir, { recursive: true })
-  const { state, saveCreds } = await useMultiFileAuthState(authDir)
-
-  const sock = makeWASocket({
-    auth: state,
-    printQRInTerminal: false,
-    browser: ['VenomBot', 'Chrome', '1.0.0']
-  })
-
-  sock.ev.on('creds.update', saveCreds)
-
-  if (!state.creds.registered && PHONE) {
-    setTimeout(async () => {
-      try {
-        const code = await sock.requestPairingCode(PHONE)
-        console.log('PAIR_CODE:', code)
-      } catch (e) {
-        console.log('PAIR_CODE_ERR:', e?.message || e)
-      }
-    }, 2500)
-  }
-
-  sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
-    console.log('CONN_UPDATE:', connection)
-    if (connection === 'close') {
-      const code = lastDisconnect?.error?.output?.statusCode
-      console.log('CONN_CLOSE_CODE:', code)
-      if (code !== DisconnectReason.loggedOut) {
-        setTimeout(() => startMain().catch(e => console.log('REBOOT_ERR:', e?.message || e)), 4000)
-      }
-    }
-  })
-}
-
-startMain().catch(e => console.log('MAIN_ERR:', e?.message || e))
-
+// ================= معالج الرسائل =================
+async function handle(sock, msg, sess) {
+  try {
+    if (!msg?.message || msg.key?.fromMe) return
