@@ -266,7 +266,7 @@ async function startSubBot(phone, notifyJid = null, parentSock = null) {
   subSock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify') return
     for (const msg of messages) {
-      await handle(subSock, msg, sess)
+      if (typeof handle === 'function') await handle(subSock, msg, sess)
     }
   })
 
@@ -507,5 +507,4 @@ add('تغيير_بروفايل تغيير_بروفيل', 'admin', async x => {
 
 // --- للمطور ---
 add('وضع', 'owner', x => {
-  const map = { 'الكل': 'all', 'الجميع': 'all', 'الادمن': 'admins', 'المطور': 'owner', 'انا': 'owner' }
-  const mode = ma
+  const map = { 'الكل': 'all', 'الجميع': 'all', 'الادمن': 'admins', 'المطور': 'owner', 
