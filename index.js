@@ -258,6 +258,7 @@ async function violate(sock, m, jid, user, why) {
   }
   save()
 }
+const cmds = {}; const add = (n, l, fn) => { const e = { level: l, fn }; n.split(' ').forEach(k => { cmds[norm(k)] = e }) }
 
 add('لقبي', 'all', x => {
   if (needGroup(x)) return
