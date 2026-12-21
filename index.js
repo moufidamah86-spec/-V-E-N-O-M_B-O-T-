@@ -193,11 +193,6 @@ async function getMeta(sock, jid) {
   return m
 }
 function isAdminIn(meta, ids) {
-  const set = new Set(ids.filter(Boolean).map(userPart))
-  return meta.participants.some(p => p.admin &&
-    [p.id, p.lid, p.phoneNumber, p.jid].filter(Boolean).some(v => set.has(userPart(v))))
-}
-
 async function violate(sock, m, jid, user, why) {
   try { await sock.sendMessage(jid, { delete: m.key }) } catch {}
   const w = (db.warns[jid] ||= {})
@@ -212,90 +207,6 @@ async function violate(sock, m, jid, user, why) {
     await sock.sendMessage(jid, { text: head(`⚠️ ${tag(user)} مخالفة: ${why}\nإنذار ${n}/3`), mentions: [user] })
   }
   save()
-}
-
-// ================= إدارة البوتات المركّبة (تنصيب) =================
-const subs = new Map()
-const authDirFor = phone => path.join(os.tmpdir(), 'venom_subs', phone)
-
-async function startSubBot(phone, notifyJid = null, parentSock = null) {
-  const clean = String(phone || '').replace(/\D/g, '')
-  if (clean.length < 8 || clean.length > 15) {
-    return { ok: false, msg: '❌ صيغة الرقم غير صحيحة. اكتب الرقم بدون مسافات أو + مثل: 213555123456' }
-  }
-  if (subs.has(clean)) {
-    return { ok: false, msg: `⚠️ الرقم ${clean} منصّب مسبقًا.` }
-  }
-  if (subs.size >= MAX_SUBS) {
-    return { ok: false, msg: `🚫 تم الوصول للحد الأقصى للتنصيب (${MAX_SUBS}).` }
-  }
-
-  const dir = authDirFor(clean)
-  fs.mkdirSync(dir, { recursive: true })
-  const { state, saveCreds } = await useMultiFileAuthState(dir)
-
-  const subSock = makeWASocket({
-    auth: state,
-    printQRInTerminal: false,
-    browser: ['VenomSub', 'Chrome', '1.0.0']
-  })
-
-  const sess = { id: 'sub:' + clean, ownerPhone: clean, sock: subSock }
-  subs.set(clean, sess)
-  db.subs[clean] = { active: true, updatedAt: Date.now() }
-  save()
-
-  subSock.ev.on('creds.update', saveCreds)
-
-  if (!state.creds.registered) {
-    setTimeout(async () => {
-      try {
-        const code = await subSock.requestPairingCode(clean)
-        if (notifyJid && parentSock) {
-          await parentSock.sendMessage(notifyJid, {
-            text: head(`🔐 كود الربط للرقم ${clean}:\n\n*${code}*\n\nأدخله في واتساب ← الأجهزة المرتبطة ← الربط برقم الهاتف.`)
-          })
-        }
-      } catch (e) {
-        console.log('كود الربط:', e?.message)
-      }
-    }, 2500)
-  }
-
-  subSock.ev.on('messages.upsert', async ({ messages, type }) => {
-    if (type !== 'notify') return
-    for (const msg of messages) {
-      await handle(subSock, msg, sess)
-    }
-  })
-
-  subSock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
-    if (connection === 'close') {
-      const code = lastDisconnect?.error?.output?.statusCode
-      if (code === DisconnectReason.loggedOut) {
-        stopSubBot(clean, true)
-      } else {
-        subs.delete(clean)
-        setTimeout(() => startSubBot(clean).catch(() => {}), 4000)
-      }
-    }
-  })
-
-  return { ok: true, msg: `⏳ جاري تجهيز كود الربط للرقم ${clean}...` }
-}
-
-function stopSubBot(phone, removeAuth = false) {
-  const clean = String(phone || '').replace(/\D/g, '')
-  const entry = subs.get(clean)
-  if (entry) {
-    try { entry.sock.end(new Error('stopped')) } catch {}
-    subs.delete(clean)
-  }
-  delete db.subs[clean]
-  save()
-  if (removeAuth) {
-    try { fs.rmSync(authDirFor(clean), { recursive: true, force: true }) } catch {}
-  }
 }
 
 // ================= الأوامر =================
@@ -394,20 +305,6 @@ add('ستيكر_صوتي', 'all', async x => {
   const out = await makeAudioSticker(p.sticker, p.audio)
   await x.sock.sendMessage(x.jid, { video: out, mimetype: 'video/mp4', caption: head('🎴🎵 ستيكر صوتي') }, { quoted: x.m })
 })
-add('تنصيب', 'all', async x => {
-  if (x.isGroup) return x.reply('استخدم أمر التنصيب في الخاص حفاظًا على كود الربط.')
-  const targetPhone = (x.arg || userPart(x.sender)).replace(/\D/g, '')
-  const res = await startSubBot(targetPhone, x.jid, x.sock)
-  x.reply(res.msg)
-})
-add('الغاء_تنصيب الغاءتنصيب', 'all', x => {
-  const targetPhone = (x.arg || userPart(x.sender)).replace(/\D/g, '')
-  if (!subs.has(targetPhone) && !db.subs[targetPhone]) {
-    return x.reply('ما في بوت مركّب بهذا الرقم.')
-  }
-  stopSubBot(targetPhone, true)
-  x.reply(`🔌 تم فصل وحذف تنصيب الرقم ${targetPhone}.`)
-})
 
 add('لقبي', 'all', x => {
   if (needGroup(x)) return
@@ -441,37 +338,13 @@ add('زواج', 'all', x => {
   if (!x.target) return x.reply(`منشن الطرف الثاني: ${P}زواج @فلان`)
   const a = db.gender[x.sender]
   const b = db.gender[x.target]
-  if (!a) return x.reply(`سجّل جنسك أول: ${P}انا_ولد أو ${P}انا_بنت`)
-  if (!b) return x.reply(`${tag(x.target)} لازم يسجّل جنسه أول: ${P}انا_ولد أو ${P}انا_بنت`, [x.target])
-  if (a === 'm' && b !== 'f') return x.reply('👰 لازم تمنشن بنت.')
-  if (a === 'f' && b !== 'm') return x.reply('🤵 لازم تمنشن ولد (عريس).')
-  const groom = a === 'm' ? x.sender : x.target
-  const bride = a === 'm' ? x.target : x.sender
-  const mahr = pick(['100 جمل 🐪', 'قصر في الخيال 🏰', 'ألف وردة 🌹', 'كيس بطاطا 🥔', 'سيارة لعبة 🚗', 'وجبة شاورما 🌯'])
-  x.reply(`💍 مراسم الزواج\n\n🤵 العريس: ${tag(groom)}\n👰 العروس: ${tag(bride)}\n💰 المهر: ${mahr}\n\n🎉 ألف مبروك!\n\n⚠️ هذا أمر للمزاح واللعب فقط 🫂`, [groom, bride])
-})
-
-const toggle = (x, key, label) => {
-  if (needGroup(x)) return
-  const g = (db.groups[x.jid] ||= {})
-  g[key] = !g[key]
-  save()
-  x.reply(`${g[key] ? '✅ تم تفعيل' : '❌ تم إيقاف'} ${label}\n\nلازم يكون البوت أدمن عشان يحذف ويطرد.`)
-}
-add('منع_الروابط', 'admin', x => toggle(x, 'antilink', 'منع الروابط'))
-add('حذف_جهات_الاتصال حذف_جهات_لاتصال', 'admin', x => toggle(x, 'anticontact', 'حذف جهات الاتصال'))
-add('تفعيل_الحماية', 'admin', x => {
-  if (needGroup(x)) return
-  db.groups[x.jid] = { ...(db.groups[x.jid] || {}), antilink: true, anticontact: true }
-  save()
-  x.reply('🛠️ تم تفعيل الحماية ✅\n\n🔗 منع الروابط: مفعّل\n📇 حذف جهات الاتصال: مفعّل\n⚠️ المخالف: 3 إنذارات ثم طرد\n\nلازم يكون البوت أدمن.')
-})
-add('تصفير_الانذارات', 'admin', x => {
-  if (needGroup(x)) return
-  if (!x.target) return x.reply('منشن الشخص أو رد على رسالته')
-  if (db.warns[x.jid]) delete db.warns[x.jid][x.target]
-  save()
-  x.reply(`♻️ تم تصفير إنذارات ${tag(x.target)}`, [x.target])
+  if (!a || !b) return x.reply(`سجّل جنسك أول: ${P}انا_ولد أو ${P}انا_بنت`)
+  if (a === b) return x.reply('🚫 لعبة الزواج بين ولد وبنت فقط.')
+  x.reply(pick([
+    `💍 مبارك! ${tag(x.sender)} و ${tag(x.target)} صاروا زوجين 🎉`,
+    `💞 أحلى ثنائي في القروب: ${tag(x.sender)} 💍 ${tag(x.target)}`,
+    `🥂 تم عقد القران في القروب بين ${tag(x.sender)} و ${tag(x.target)} ✨`
+  ]), [x.sender, x.target])
 })
 
 add('طرد', 'admin', async x => {
@@ -480,27 +353,26 @@ add('طرد', 'admin', async x => {
   try {
     await x.sock.groupParticipantsUpdate(x.jid, [x.target], 'remove')
     x.reply(`🚪 تم طرد ${tag(x.target)}`, [x.target])
-  } catch { x.reply('🚫 ما قدرت أطرده. لازم أكون أدمن، وما أقدر أطرد أدمن آخر.') }
+  } catch { x.reply('⚠️ ما قدرت أطرده، تأكد أني أدمن.') }
 })
-add('تغيير_بروفايل تغيير_بروفيل', 'admin', async x => {
+add('تغيير_بروفايل تغييربروفايل', 'admin', async x => {
   if (needGroup(x)) return
   let buf
   try {
     if (x.c.imageMessage) buf = await downloadMediaMessage(x.m, 'buffer', {})
     else if (x.quoted?.imageMessage) buf = await downloadMediaMessage(quotedMsg(x), 'buffer', {})
   } catch (e) { console.log('تحميل الصورة:', e?.message) }
-  if (!buf) return x.reply('أرسل صورة مع الأمر (بالتعليق) أو رد على صورة بالأمر.')
+  if (!buf) return x.reply('أرسل صورة مع الأمر (تعليق) أو رد على صورة بالأمر')
   try {
     await x.sock.updateProfilePicture(x.jid, buf)
     x.reply('✅ تم تغيير صورة القروب')
   } catch (e) {
     console.log('تغيير الصورة:', e?.message)
-    x.reply('🚫 فشل تغيير الصورة. لازم أكون أدمن، وتأكد أن حزمة sharp تثبتت.')
+    x.reply('🚫 ما قدرت أغير الصورة. لازم أكون أدمن، وتأكد أن حزمة sharp مثبّتة.')
   }
 })
-
 add('وضع', 'owner', x => {
-  const map = { 'الكل': 'all', 'الجميع': 'all', 'الادمن': 'admins', 'المطور': 'owner', 'انا': 'owner' }
+  const map = { 'الكل': 'all', 'الجميع': 'all', 'الادمن': 'admins', 'الادمنية': 'admins', 'المطور': 'owner' }
   const mode = map[norm(x.arg)]
   if (!mode) return x.reply(`اكتب: ${P}وضع الكل | الادمن | المطور`)
   db.modes[x.ownerPhone] = mode
@@ -512,3 +384,229 @@ add('وضع', 'owner', x => {
 async function handle(sock, msg, sess) {
   try {
     if (!msg?.message || msg.key?.fromMe) return
+    const jid = msg.key.remoteJid
+    if (!jid || jid === 'status@broadcast') return
+    const isGroup = jid.endsWith('@g.us')
+    const c = unwrap(msg.message)
+    const sender = isGroup ? (msg.key.participant || jid) : jid
+    const body = c.conversation || c.extendedTextMessage?.text || c.imageMessage?.caption || c.videoMessage?.caption || ''
+    const ctx = c.extendedTextMessage?.contextInfo || c.imageMessage?.contextInfo || c.videoMessage?.contextInfo || {}
+    const quoted = unwrap(ctx.quotedMessage)
+    const mentions = ctx.mentionedJid || []
+    const target = ctx.participant || mentions[0] || null
+
+    if (isGroup) {
+      db.msgs[jid] ||= {}
+      db.msgs[jid][sender] = (db.msgs[jid][sender] || 0) + 1
+      db.daily[jid] ||= {}
+      const d = (db.daily[jid][sender] ||= { day: today(), n: 0 })
+      if (d.day !== today()) { d.day = today(); d.n = 0 }
+      d.n++
+      save()
+
+      const g = (db.groups[jid] ||= {})
+      const meta = (g.antilink || g.anticontact) ? await getMeta(sock, jid).catch(() => null) : null
+      const senderAdmin = meta ? isAdminIn(meta, [sender, msg.key.participantAlt]) : false
+      if (!senderAdmin) {
+        if (g.antilink && /(https?:\/\/|chat\.whatsapp\.com\/|t\.me\/|www\.)/i.test(body)) {
+          return violate(sock, msg, jid, sender, 'نشر رابط')
+        }
+        if (g.anticontact && (c.contactMessage || c.contactsArrayMessage)) {
+          return violate(sock, msg, jid, sender, 'إرسال جهة اتصال')
+        }
+      }
+    }
+
+    const trimmed = body.trim()
+    if (!trimmed.startsWith(P)) return
+    const parts = trimmed.slice(P.length).trim().split(/\s+/)
+    const name = norm(parts.shift())
+    const arg = parts.join(' ').trim()
+    const entry = cmds[name]
+    if (!entry) return
+
+    const reply = (text, extraMentions = []) =>
+      sock.sendMessage(jid, { text: head(text), mentions: extraMentions }, { quoted: msg })
+
+    const ownerNum = userPart(sess.ownerPhone || PHONE)
+    const senderNum = userPart(sender)
+    const isOwner = Boolean(ownerNum && senderNum === ownerNum)
+    let checkAdmin = async () => false
+    if (isGroup) {
+      const meta = await getMeta(sock, jid).catch(() => null)
+      if (meta) checkAdmin = async () => isAdminIn(meta, [sender, msg.key.participantAlt])
+    }
+    if (!isOwner) {
+    const mode = modeOf(sess.ownerPhone)
+    if (mode === 'owner') return
+    if (mode === 'admins' && isGroup && !(await checkAdmin())) return
+  }
+  if (entry.level === 'owner' && !isOwner) return reply('هذا الأمر للمطور فقط 👑')
+  if (entry.level === 'admin' && !isOwner) {
+    if (!isGroup) return reply('هذا الأمر للقروبات فقط')
+    if (!(await checkAdmin())) return reply('هذا الأمر للأدمن بس📜')
+  }
+
+  cmdCount++
+  const x = { sock, m: msg, c, jid, isGroup, sender, isOwner, arg, ctx, quoted, target, reply, sess, ownerPhone: sess.ownerPhone }
+  try {
+    await entry.fn(x)
+  } catch (e) {
+    console.log('خطأ في الأمر', name, ':', e?.message)
+    reply('⚠️ صار خطأ بالأمر، جرّب مرة ثانية.')
+  }
+}
+
+// ================= التنصيب (بوتات خاصة بأرقام أخرى) =================
+const sessions = new Map()
+const pairingBusy = new Set()
+
+function removeSub(phone) {
+  const s = sessions.get('sub:' + phone)
+  if (s) { s.stopped = true; try { s.sock?.end(undefined) } catch {} }
+  sessions.delete('sub:' + phone)
+  delete db.subs[phone]
+  try { fs.rmSync(path.join('subs', phone), { recursive: true, force: true }) } catch {}
+  save()
+}
+
+async function installSub(x, phone) {
+  const id = 'sub:' + phone
+  if (phone === PHONE) return x.reply('هذا رقم البوت الرئيسي.')
+  if (sessions.has(id) || db.subs[phone]) return x.reply('هذا الرقم مركّب عليه بوت أصلاً.')
+  if (pairingBusy.size) return x.reply('⏳ في عملية ربط شغّالة الحين، جرّب بعد دقيقتين.')
+  if (Object.keys(db.subs).length >= MAX_SUBS) {
+    return x.reply(`🚫 وصلنا للحد الأقصى من البوتات (${MAX_SUBS}). جرّب لاحقاً.`)
+  }
+
+  const sess = { id, ownerPhone: phone, isMain: false, opened: false }
+  pairingBusy.add(phone)
+  const main = x.sock
+  const to = x.jid
+  const q = x.m
+  const say = text => main.sendMessage(to, { text: head(text) }, { quoted: q }).catch(() => {})
+
+  sess.onCode = code => say(
+    `🔑 كود الربط لرقم +${phone}\n\n${code}\n\n` +
+    'بواتساب على نفس الرقم:\nالأجهزة المرتبطة ← ربط جهاز ← الربط برقم الهاتف، وأدخل الكود بسرعة.\n\n' +
+    '⚠️ ربط رقمك يخلي البوت جهازاً مرتبطاً بحسابك، ومطوّر البوت يحتفظ بملف جلستك على السيرفر. ' +
+    `تقدر تفصله بأي وقت من واتساب (الأجهزة المرتبطة) أو بالأمر ${P}الغاء_تنصيب.\n` +
+    'الأفضل تستخدم رقماً ثانوياً مو رقمك الأساسي.')
+  sess.onOpen = () => {
+    sess.opened = true
+    pairingBusy.delete(phone)
+    db.subs[phone] = { at: Date.now() }
+    save()
+    say(`✅ تم تنصيب بوتك على رقمك.\nأضفه لأي قروب واكتب ${P}اوامر.\nلفصله: ${P}الغاء_تنصيب`)
+  }
+  sess.onFail = () => {
+    pairingBusy.delete(phone)
+    removeSub(phone)
+    say('🚫 ما قدرت أطلب كود الربط. تأكد من الرقم وجرّب مرة ثانية.')
+  }
+  setTimeout(() => {
+    if (!sess.opened) {
+      pairingBusy.delete(phone)
+      removeSub(phone)
+      say(`⌛ انتهت مهلة الربط. اكتب ${P}تنصيب ${phone} من جديد.`)
+    }
+  }, 3 * 60 * 1000)
+
+  try {
+    await startSession(sess)
+    return x.reply('⏳ جاري طلب كود الربط، انتظر لحظات...')
+  } catch (e) {
+    console.log('فشل التنصيب:', e?.message)
+    pairingBusy.delete(phone)
+    removeSub(phone)
+    return x.reply('🚫 صار خطأ بالتنصيب، جرّب لاحقاً.')
+  }
+}
+
+add('تنصيب', 'all', async x => {
+  if (!x.sess.isMain) return x.reply('التنصيب يكون من البوت الرئيسي فقط.')
+  if (x.isGroup) return x.reply(`اكتب الأمر بالخاص مع البوت عشان الكود ما يظهر للقروب:\n${P}تنصيب 213xxxxxxxxx`)
+  const phone = String(x.arg || '').replace(/\D/g, '')
+  if (phone.length < 8 || phone.length > 15) {
+    return x.reply(`اكتب رقمك بصيغة دولية بدون + أو مسافات:\n${P}تنصيب 213xxxxxxxxx`)
+  }
+  return installSub(x, phone)
+})
+
+add('الغاء_تنصيب', 'owner', async x => {
+  if (x.sess.isMain) return x.reply('هذا البوت الرئيسي، ما ينفع يتلغى من هنا.')
+  const phone = x.sess.ownerPhone
+  await x.reply('🔌 تم فصل بوتك وحذف جلستك من السيرفر.')
+  try { await x.sock.logout() } catch {}
+  removeSub(phone)
+})
+
+add('ازالة_بوت', 'owner', x => {
+  if (!x.sess.isMain) return x.reply('هذا الأمر للبوت الرئيسي فقط.')
+  const phone = String(x.arg || '').replace(/\D/g, '')
+  if (!db.subs[phone] && !sessions.has('sub:' + phone)) return x.reply('ما في بوت مركّب بهذا الرقم.')
+  const s = sessions.get('sub:' + phone)
+  try { s?.sock?.logout() } catch {}
+  removeSub(phone)
+  x.reply(`🗑️ تم إزالة البوت المركّب على +${phone}`)
+})
+
+// ================= الاتصال (البوت الرئيسي + البوتات المركّبة) =================
+http.createServer((q, r) => r.end('ok')).listen(process.env.PORT || 3000)
+
+async function startSession(sess) {
+  if (sess.isMain) sess.asked = false
+  const dir = sess.isMain ? 'session' : path.join('subs', sess.ownerPhone)
+  const { state, saveCreds } = await useMultiFileAuthState(dir)
+  const sock = makeWASocket({ auth: state })
+  sess.sock = sock
+  sessions.set(sess.id, sess)
+
+  sock.ev.on('creds.update', saveCreds)
+  sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
+    if (qr && !sess.asked && !sess.noPair && !sock.authState.creds.registered && sess.ownerPhone) {
+      sess.asked = true
+      try {
+        const code = await sock.requestPairingCode(sess.ownerPhone)
+        console.log(`كود الربط [${sess.id}]:`, code)
+        sess.onCode?.(code)
+      } catch (e) {
+        console.log('فشل طلب الكود:', e.message)
+        sess.onFail?.(e)
+      }
+    }
+    if (connection === 'open') {
+      console.log(`البوت متصل ✅ [${sess.id}]`)
+      const f = sess.onOpen
+      sess.onOpen = null
+      f?.()
+    }
+    if (connection === 'close') {
+      if (sess.stopped) return
+      if (lastDisconnect?.error?.output?.statusCode === DisconnectReason.loggedOut) {
+        if (!sess.isMain) removeSub(sess.ownerPhone)
+        return
+      }
+      setTimeout(() => {
+        if (!sess.stopped) startSession(sess).catch(e => console.log('إعادة الاتصال:', e?.message))
+      }, 5000)
+    }
+  })
+
+  sock.ev.on('messages.upsert', ({ messages }) => {
+    for (const m of messages) {
+      handle(sock, m, sess).catch(e => console.log('خطأ:', e?.message))
+    }
+  })
+}
+
+startSession({ id: 'main', ownerPhone: PHONE, isMain: true })
+  .catch(e => console.log('فشل التشغيل:', e?.message))
+
+for (const phone of Object.keys(db.subs)) {
+  let ok = false
+  try { ok = !!JSON.parse(fs.readFileSync(path.join('subs', phone, 'creds.json'), 'utf8')).registered } catch {}
+  if (!ok) { removeSub(phone); continue }
+  startSession({ id: 'sub:' + phone, ownerPhone: phone, isMain: false, opened: true, noPair: true })
+    .catch(e => console.log('فشل تشغيل بوت مركّب:', e?.message))
+}
