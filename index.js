@@ -514,4 +514,51 @@ add('وضع', 'owner', x => {
   save()
   x.reply(`✅ تم تغيير الوضع إلى: ${x.arg}`)
 })
+const PORT = Number(process.env.PORT || 3000)
+
+http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
+  res.end('VENOM BOT ALIVE')
+}).listen(PORT, '0.0.0.0', () => {
+  console.log('HTTP_READY', { port: PORT, cmds: Object.keys(cmds).length })
+})
+
+async function startMain() {
+  console.log('MAIN_START')
+  const authDir = path.join(os.tmpdir(), 'venom_main_auth')
+  fs.mkdirSync(authDir, { recursive: true })
+  const { state, saveCreds } = await useMultiFileAuthState(authDir)
+
+  const sock = makeWASocket({
+    auth: state,
+    printQRInTerminal: false,
+    browser: ['VenomBot', 'Chrome', '1.0.0']
+  })
+
+  sock.ev.on('creds.update', saveCreds)
+
+  if (!state.creds.registered && PHONE) {
+    setTimeout(async () => {
+      try {
+        const code = await sock.requestPairingCode(PHONE)
+        console.log('PAIR_CODE:', code)
+      } catch (e) {
+        console.log('PAIR_CODE_ERR:', e?.message || e)
+      }
+    }, 2500)
+  }
+
+  sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
+    console.log('CONN_UPDATE:', connection)
+    if (connection === 'close') {
+      const code = lastDisconnect?.error?.output?.statusCode
+      console.log('CONN_CLOSE_CODE:', code)
+      if (code !== DisconnectReason.loggedOut) {
+        setTimeout(() => startMain().catch(e => console.log('REBOOT_ERR:', e?.message || e)), 4000)
+      }
+    }
+  })
+}
+
+startMain().catch(e => console.log('MAIN_ERR:', e?.message || e))
 
