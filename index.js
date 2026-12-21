@@ -156,7 +156,9 @@ function sendMenu(x, text) {
 const ZONES = Object.fromEntries(
   Object.entries({
     'الجزائر': 'Africa/Algiers',
-    'السعودية
+    'السعودية': 'Asia/Riyadh',
+      }).map(([k, v]) => [norm(k), v])
+)
 
     async function findImage(q) {
   for (const lang of ['ar', 'en']) {
