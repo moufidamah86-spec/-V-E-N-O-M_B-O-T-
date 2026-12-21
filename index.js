@@ -10,7 +10,9 @@ process.on('uncaughtException', e => console.log('خطأ:', e?.message))
 
 // ================= الإعدادات =================
 const PHONE = (process.env.PHONE || '').replace(/\D/g, '')
-const MAX_SUBS = Number(process.env.MAX_SUBS || 2) // أقصى عدد بوتات مركّبة
+const MAX_SUBS = Number(process.env.MAX_SUBS || 2) // أقصى عدد بوتات مركّبة console.log('BOOT_OK', { phone: PHONE ? 'SET' : 'EMPTY' })
+console.log('BOOT_OK', { phone: PHONE ? 'SET' : 'EMPTY' })
+
 const BOT_NAME = '⚡ V E N O M  B O T ⚡'
 const P = '🕷' // البادئة (العنكبوت)
 const IMG = './venom.jpg' // صورة فينوم: ارفعها على GitHub بهذا الاسم
