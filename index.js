@@ -213,6 +213,90 @@ async function violate(sock, m, jid, user, why) {
   save()
 }
 
+// ================= إدارة البوتات المركّبة (تنصيب) =================
+const subs = new Map()
+const authDirFor = phone => path.join(os.tmpdir(), 'venom_subs', phone)
+
+async function startSubBot(phone, notifyJid = null, parentSock = null) {
+  const clean = String(phone || '').replace(/\D/g, '')
+  if (clean.length < 8 || clean.length > 15) {
+    return { ok: false, msg: '❌ صيغة الرقم غير صحيحة. اكتب الرقم بدون مسافات أو + مثل: 213555123456' }
+  }
+  if (subs.has(clean)) {
+    return { ok: false, msg: `⚠️ الرقم ${clean} منصّب مسبقًا.` }
+  }
+  if (subs.size >= MAX_SUBS) {
+    return { ok: false, msg: `🚫 تم الوصول للحد الأقصى للتنصيب (${MAX_SUBS}).` }
+  }
+
+  const dir = authDirFor(clean)
+  fs.mkdirSync(dir, { recursive: true })
+  const { state, saveCreds } = await useMultiFileAuthState(dir)
+
+  const subSock = makeWASocket({
+    auth: state,
+    printQRInTerminal: false,
+    browser: ['VenomSub', 'Chrome', '1.0.0']
+  })
+
+  const sess = { id: 'sub:' + clean, ownerPhone: clean, sock: subSock }
+  subs.set(clean, sess)
+  db.subs[clean] = { active: true, updatedAt: Date.now() }
+  save()
+
+  subSock.ev.on('creds.update', saveCreds)
+
+  if (!state.creds.registered) {
+    setTimeout(async () => {
+      try {
+        const code = await subSock.requestPairingCode(clean)
+        if (notifyJid && parentSock) {
+          await parentSock.sendMessage(notifyJid, {
+            text: head(`🔐 كود الربط للرقم ${clean}:\n\n*${code}*\n\nأدخله في واتساب ← الأجهزة المرتبطة ← الربط برقم الهاتف.`)
+          })
+        }
+      } catch (e) {
+        console.log('كود الربط:', e?.message)
+      }
+    }, 2500)
+  }
+
+  subSock.ev.on('messages.upsert', async ({ messages, type }) => {
+    if (type !== 'notify') return
+    for (const msg of messages) {
+      await handle(subSock, msg, sess)
+    }
+  })
+
+  subSock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
+    if (connection === 'close') {
+      const code = lastDisconnect?.error?.output?.statusCode
+      if (code === DisconnectReason.loggedOut) {
+        stopSubBot(clean, true)
+      } else {
+        subs.delete(clean)
+        setTimeout(() => startSubBot(clean).catch(() => {}), 4000)
+      }
+    }
+  })
+
+  return { ok: true, msg: `⏳ جاري تجهيز كود الربط للرقم ${clean}...` }
+}
+
+function stopSubBot(phone, removeAuth = false) {
+  const clean = String(phone || '').replace(/\D/g, '')
+  const entry = subs.get(clean)
+  if (entry) {
+    try { entry.sock.end(new Error('stopped')) } catch {}
+    subs.delete(clean)
+  }
+  delete db.subs[clean]
+  save()
+  if (removeAuth) {
+    try { fs.rmSync(authDirFor(clean), { recursive: true, force: true }) } catch {}
+  }
+}
+
 // ================= الأوامر =================
 const cmds = {}
 const add = (names, level, fn) => {
@@ -309,6 +393,20 @@ add('ستيكر_صوتي', 'all', async x => {
   pending.delete(key)
   const out = await makeAudioSticker(p.sticker, p.audio)
   await x.sock.sendMessage(x.jid, { video: out, mimetype: 'video/mp4', caption: head('🎴🎵 ستيكر صوتي') }, { quoted: x.m })
+})
+add('تنصيب', 'all', async x => {
+  if (x.isGroup) return x.reply('استخدم أمر التنصيب في الخاص حفاظًا على كود الربط.')
+  const targetPhone = (x.arg || userPart(x.sender)).replace(/\D/g, '')
+  const res = await startSubBot(targetPhone, x.jid, x.sock)
+  x.reply(res.msg)
+})
+add('الغاء_تنصيب الغاءتنصيب', 'all', x => {
+  const targetPhone = (x.arg || userPart(x.sender)).replace(/\D/g, '')
+  if (!subs.has(targetPhone) && !db.subs[targetPhone]) {
+    return x.reply('ما في بوت مركّب بهذا الرقم.')
+  }
+  stopSubBot(targetPhone, true)
+  x.reply(`🔌 تم فصل وحذف تنصيب الرقم ${targetPhone}.`)
 })
 
 // --- الألقاب ---
@@ -412,90 +510,4 @@ add('وضع', 'owner', x => {
   if (!mode) return x.reply(`اكتب: ${P}وضع الكل  أو  ${P}وضع الادمن  أو  ${P}وضع المطور`)
   db.modes[x.ownerPhone] = mode
   save()
-  x.reply(`👑 تم تغيير الوضع: ${{ all: 'يسمع للكل', admins: 'يسمع للأدمن فقط', owner: 'يسمع للمطور فقط' }[mode]}`)
-})
-
-// ================= معالجة الرسائل =================
-const seen = new Set()
-const ownJid = sock => sock.user.id.split(':')[0] + '@s.whatsapp.net'
-
-async function handle(sock, m, sess) {
-  if (!m?.message || !m.key) return
-  const sk = sess.id + '|' + m.key.id
-  if (seen.has(sk)) return
-  seen.add(sk)
-  if (seen.size > 1000) seen.delete(seen.values().next().value)
-
-  const ts = tsOf(m.messageTimestamp)
-  if (ts && Date.now() / 1000 - ts > 90) return
-
-  const jid = m.key.remoteJid
-  if (!jid || jid.endsWith('@broadcast') || jid.endsWith('@newsletter')) return
-  const c = unwrap(m.message)
-  if (!c) return
-
-  const isGroup = jid.endsWith('@g.us')
-  const fromMe = !!m.key.fromMe
-  const sender = isGroup ? (m.key.participant || ownJid(sock)) : (fromMe ? ownJid(sock) : jid)
-  const ids = [m.key.participant, m.key.participantAlt]
-  const isOwner = fromMe || [...ids, m.key.remoteJidAlt, isGroup ? null : jid]
-    .some(j => j && sess.ownerPhone && userPart(j) === sess.ownerPhone)
-
-  const body = (c.conversation || c.extendedTextMessage?.text || c.imageMessage?.caption ||
-    c.videoMessage?.caption || '').replace(/\uFE0F/g, '')
-  const ctx = c.extendedTextMessage?.contextInfo || c.imageMessage?.contextInfo ||
-    c.videoMessage?.contextInfo || c.stickerMessage?.contextInfo || c.audioMessage?.contextInfo
-  const quoted = unwrap(ctx?.quotedMessage)
-  const target = ctx?.mentionedJid?.[0] || ctx?.participant
-
-  // --- عدّاد الرسائل ---
-  if (isGroup && !fromMe) {
-    const msgs = (db.msgs[jid] ||= {})
-    msgs[sender] = (msgs[sender] || 0) + 1
-    const daily = (db.daily[jid] ||= {})
-    if (daily[sender]?.day === today()) daily[sender].n++
-    else daily[sender] = { day: today(), n: 1 }
-    save()
-  }
-
-  // --- الحماية ---
-  if (isGroup && !fromMe) {
-    const g = db.groups[jid]
-    if (g && (g.antilink || g.anticontact)) {
-      const isLink = g.antilink && /(https?:\/\/|www\.|chat\.whatsapp\.com)/i.test(body)
-      const isContact = g.anticontact && (c.contactMessage || c.contactsArrayMessage)
-      if (isLink || isContact) {
-        try {
-          const meta = await getMeta(sock, jid)
-          if (!isOwner && !isAdminIn(meta, ids)) {
-            return violate(sock, m, jid, sender, isLink ? 'إرسال روابط' : 'إرسال جهات اتصال')
-          }
-        } catch (e) { console.log('فحص الحماية:', e?.message) }
-      }
-    }
-  }
-
-  // --- الأوامر ---
-  if (!body.startsWith(P)) return
-  const parts = body.slice(P.length).trim().split(/\s+/)
-  let name = norm(parts[0])
-  let arg = parts.slice(1).join(' ')
-  if (!name) return
-  const t = name.match(/^(?:مؤقت|موقت|وقت)_(.+)$/)
-  if (t) { name = 'وقت'; arg = (t[1].replace(/_/g, ' ') + ' ' + arg).trim() }
-  const entry = cmds[name]
-  if (!entry) return
-
-  const reply = (text, mentions = []) =>
-    sock.sendMessage(jid, { text: head(text), mentions }, { quoted: m })
-
-  let admCache
-  const checkAdmin = async () => {
-    if (!isGroup) return false
-    if (admCache === undefined) {
-      try { admCache = isAdminIn(await getMeta(sock, jid), ids) } catch { admCache = false }
-    }
-    return admCache
-  }
-
-  if (!isOw
+  
