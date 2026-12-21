@@ -5,12 +5,12 @@ import path from 'path'
 import http from 'http'
 import { execFile } from 'child_process'
 
-process.on('unhandledRejection', e => console.log('خطأ:', e?.message))
-process.on('uncaughtException', e => console.log('خطأ:', e?.message))
+process.on('unhandledRejection', e => console.log('خطأ:', e?.message || e))
+process.on('uncaughtException', e => console.log('خطأ:', e?.message || e))
 
 // ================= الإعدادات =================
 const PHONE = (process.env.PHONE || '').replace(/\D/g, '')
-const MAX_SUBS = Number(process.env.MAX_SUBS || 2) // أقصى عدد بوتات مركّبة console.log('BOOT_OK', { phone: PHONE ? 'SET' : 'EMPTY' })
+const MAX_SUBS = Number(process.env.MAX_SUBS || 2) // أقصى عدد بوتات مركّبة
 console.log('BOOT_OK', { phone: PHONE ? 'SET' : 'EMPTY' })
 
 const BOT_NAME = '⚡ V E N O M  B O T ⚡'
@@ -23,7 +23,7 @@ let cmdCount = 0
 
 // ================= قاعدة البيانات (ملف) =================
 let db = {}
-try { db = JSON.parse(fs.readFileSync(DB, 'utf8')) } catch {}
+try { db = JSON.parse(fs.readFileSync(DB, 'utf8')) } catch (e) { console.log('DB_READ_ERR:', e?.message || e) }
 db.msgs ||= {}
 db.titles ||= {}
 db.daily ||= {}
@@ -508,11 +508,4 @@ add('تغيير_بروفايل تغيير_بروفيل', 'admin', async x => {
 // --- للمطور ---
 add('وضع', 'owner', x => {
   const map = { 'الكل': 'all', 'الجميع': 'all', 'الادمن': 'admins', 'المطور': 'owner', 'انا': 'owner' }
-  const mode = map[norm(x.arg)]
-  if (!mode) return x.reply(`اكتب: ${P}وضع الكل  أو  ${P}وضع الادمن  أو  ${P}وضع المطور`)
-  db.modes[x.ownerPhone] = mode
-  save()
-  x.reply(`👑 تم تغيير الوضع: ${{ all: 'يسمع للكل', admins: 'يسمع للأدمن فقط', owner: 'يسمع للمطور فقط' }[mode]}`)
-})
-
-  
+  const mode = ma
