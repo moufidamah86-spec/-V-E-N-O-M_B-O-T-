@@ -251,7 +251,13 @@ async function violate(sock, m, jid, user, why) {
       })
     }
   } else {
-    await sock.sendMessage(jid
+        await sock.sendMessage(jid, {
+      text: head(`⚠️ ${tag(user)} مخالفة: ${why}\nإنذار ${n}/3`),
+      mentions: [user]
+    })
+  }
+  save()
+}
 
 add('لقبي', 'all', x => {
   if (needGroup(x)) return
