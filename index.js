@@ -14,7 +14,7 @@ const MAX_SUBS = Number(process.env.MAX_SUBS || 2) // أقصى عدد بوتات
 const BOT_NAME = '⚡ V E N O M  B O T ⚡'
 const P = '🕷' // البادئة (العنكبوت)
 const IMG = './venom.jpg' // صورة فينوم: ارفعها على GitHub بهذا الاسم
-const DB = './data.json'
+const DB = path.join(os.tmpdir(), 'venom_data.json')
 const UA = { 'User-Agent': 'VenomBot/2.0 (WhatsApp group bot)' }
 const started = Date.now()
 let cmdCount = 0
@@ -508,6 +508,4 @@ add('وضع', 'owner', x => {
   const map = { 'الكل': 'all', 'الجميع': 'all', 'الادمن': 'admins', 'المطور': 'owner', 'انا': 'owner' }
   const mode = map[norm(x.arg)]
   if (!mode) return x.reply(`اكتب: ${P}وضع الكل  أو  ${P}وضع الادمن  أو  ${P}وضع المطور`)
-  db.modes[x.ownerPhone] = mode
-  save()
-  
+  db.modes[x.ow
