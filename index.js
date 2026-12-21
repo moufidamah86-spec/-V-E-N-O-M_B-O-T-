@@ -508,4 +508,5 @@ add('وضع', 'owner', x => {
   const map = { 'الكل': 'all', 'الجميع': 'all', 'الادمن': 'admins', 'المطور': 'owner', 'انا': 'owner' }
   const mode = map[norm(x.arg)]
   if (!mode) return x.reply(`اكتب: ${P}وضع الكل  أو  ${P}وضع الادمن  أو  ${P}وضع المطور`)
-  db.modes[x.ow
+  db.modes[x.ow})
+  
